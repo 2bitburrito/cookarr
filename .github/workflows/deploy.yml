@@ -1,0 +1,74 @@
+name: Deploy
+
+# Builds and publishes the cookarr image on every push to main (i.e. on PR
+# merge), then rolls the home cluster deployment over to it.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.tags }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/2bitburrito/cookarr
+          tags: |
+            type=raw,value=latest
+            type=sha,format=long
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      # Joins Hugh's tailnet so this runner can reach the cluster's API
+      # server, which only listens on the LAN/Tailscale — not the public
+      # internet. Requires repo secrets TS_OAUTH_CLIENT_ID / TS_OAUTH_SECRET
+      # (a Tailscale OAuth client scoped to an ephemeral, tagged device,
+      # e.g. tag:ci) to be set under Settings > Environments > production.
+      - uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - uses: azure/setup-kubectl@v4
+
+      # Requires repo secret KUBECONFIG: base64 of a kubeconfig scoped to the
+      # cookarr namespace (or cluster-admin, matching the existing pattern),
+      # pointed at the apiserver's Tailscale MagicDNS name so it resolves
+      # once the step above joins the tailnet.
+      - run: |
+          mkdir -p "$HOME/.kube"
+          echo "${{ secrets.KUBECONFIG }}" | base64 -d > "$HOME/.kube/config"
+
+      - run: kubectl apply -f deploy/k8s.yaml
+
+      - run: kubectl rollout restart deployment/cookarr -n cookarr
+
+      - run: kubectl rollout status deployment/cookarr -n cookarr --timeout=120s

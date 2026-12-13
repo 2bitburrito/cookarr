@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/hpalmer/cookarr/internal/config"
 	"github.com/hpalmer/cookarr/internal/fetch"
 	"github.com/hpalmer/cookarr/internal/store"
+	webui "github.com/hpalmer/cookarr/web"
 )
 
 func main() {
@@ -48,6 +50,10 @@ func serve() error {
 	if cfg.AuthDisabled {
 		log.Warn("AUTH_DISABLED is set: every request is treated as the owner")
 	}
+	distFS, err := fs.Sub(webui.DistFS, "dist")
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr: cfg.Addr,
 		Handler: api.New(api.Config{
@@ -56,6 +62,7 @@ func serve() error {
 			Logger:       log,
 			AuthDisabled: cfg.AuthDisabled,
 			MaxBodyBytes: cfg.MaxBodyBytes,
+			StaticFS:     distFS,
 		}),
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelError),
 		ReadHeaderTimeout: 10 * time.Second,

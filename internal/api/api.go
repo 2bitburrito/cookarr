@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hpalmer/cookarr/internal/capture"
@@ -26,6 +28,10 @@ type Config struct {
 	Logger       *slog.Logger
 	AuthDisabled bool
 	MaxBodyBytes int64
+	// StaticFS, if set, serves the built frontend (e.g. web/dist) for any
+	// path not matched by /api/. Unknown paths fall back to index.html so
+	// client-side routing (?recipe=id) works on a hard refresh.
+	StaticFS fs.FS
 }
 
 type Server struct {
@@ -67,7 +73,29 @@ func New(cfg Config) http.Handler {
 		writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
 
+	if cfg.StaticFS != nil {
+		mux.Handle("/", s.staticHandler(cfg.StaticFS))
+	}
+
 	return s.logRequests(s.sameOrigin(mux))
+}
+
+// staticHandler serves the built frontend from distFS, falling back to
+// index.html for any path that isn't a real asset so client-side
+// navigation (e.g. a hard refresh on ?recipe=5) still works.
+func (s *Server) staticHandler(distFS fs.FS) http.Handler {
+	fileServer := http.FileServer(http.FS(distFS))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/")
+		if path == "" {
+			path = "index.html"
+		}
+		if _, err := fs.Stat(distFS, path); err != nil {
+			r = r.Clone(r.Context())
+			r.URL.Path = "/index.html"
+		}
+		fileServer.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
