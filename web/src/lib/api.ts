@@ -41,6 +41,21 @@ export function getRecipe(id: number): Promise<Recipe & { id: number }> {
   return request('GET', `/recipes/${id}`)
 }
 
+export interface RecipeSummary {
+  id: number
+  title: string
+  source_url?: string
+  created_at: string
+}
+
+export function listRecipes(): Promise<{ items: RecipeSummary[] }> {
+  return request('GET', `/recipes`)
+}
+
+export function importRecipe(url: string): Promise<Recipe & { id: number }> {
+  return request('POST', `/recipes/import`, { url })
+}
+
 export interface LayoutResponse {
   source: 'override' | 'preset'
   layout: Record<string, unknown>
@@ -84,3 +99,21 @@ export function getActivePreset(deviceClass: DeviceClass): Promise<{ preset: str
 export function setActivePreset(deviceClass: DeviceClass, preset: string): Promise<void> {
   return request('PUT', `/layout/active?device_class=${deviceClass}`, { preset })
 }
+
+export function getSetupStatus(): Promise<{ required: boolean }> {
+  return request('GET', `/setup`)
+}
+
+export function setupOwner(username: string, password: string): Promise<{ username: string }> {
+  return request('POST', `/setup`, { username, password })
+}
+
+export function login(username: string, password: string): Promise<{ username: string }> {
+  return request('POST', `/auth/login`, { username, password })
+}
+
+export function logout(): Promise<void> {
+  return request('POST', `/auth/logout`)
+}
+
+export { ApiError }

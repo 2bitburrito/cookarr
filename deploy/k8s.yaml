@@ -1,0 +1,99 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cookarr
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cookarr-data
+  namespace: cookarr
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cookarr
+  namespace: cookarr
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: cookarr }
+  template:
+    metadata:
+      labels: { app: cookarr }
+    spec:
+      securityContext:
+        fsGroup: 10001
+      imagePullSecrets:
+        - name: ghcr-pull
+      containers:
+        - name: cookarr
+          image: ghcr.io/2bitburrito/cookarr:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 1347
+          env:
+            - name: ADDR
+              value: ":1347"
+            - name: DB_DRIVER
+              value: "postgres"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cookarr-pg
+                  key: database-url
+            - name: AUTH_DISABLED
+              value: "false"
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+          readinessProbe:
+            httpGet: { path: /api/v1/health, port: 1347 }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/v1/health, port: 1347 }
+            initialDelaySeconds: 5
+            periodSeconds: 20
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: cookarr-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cookarr
+  namespace: cookarr
+spec:
+  selector: { app: cookarr }
+  ports:
+    - port: 1347
+      targetPort: 1347
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cookarr
+  namespace: cookarr
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: cookarr.hughandelsa.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cookarr
+                port:
+                  number: 1347
